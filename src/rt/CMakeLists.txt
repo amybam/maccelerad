@@ -7,6 +7,22 @@ create_version_file("${VERSION_FILE}")
 #add_definitions(-DDAYSIM)
 #add_definitions(-DDDS)
 
+# GPU backend selection.
+#   METAL: Apple silicon (Metal ray tracing), the default.
+#   NONE:  CPU only (plain Radiance tools).
+set(ACCELERAD_GPU "METAL" CACHE STRING "GPU backend: METAL or NONE (CPU only)")
+set_property(CACHE ACCELERAD_GPU PROPERTY STRINGS METAL NONE)
+if(NOT ACCELERAD_GPU MATCHES "^(METAL|NONE)$")
+  message(FATAL_ERROR "ACCELERAD_GPU must be METAL or NONE (got '${ACCELERAD_GPU}')")
+endif()
+# The GPU host code (src/rt/optix9) behind the backend interface ox9.h
+if(ACCELERAD_GPU STREQUAL "METAL")
+  set(ACCELERAD_OX9 ON CACHE INTERNAL "")
+else()
+  set(ACCELERAD_OX9 OFF CACHE INTERNAL "")
+endif()
+message(STATUS "Accelerad GPU backend: ${ACCELERAD_GPU}")
+
 add_library(radiance
   "${VERSION_FILE}"
   ../common/paths.c
@@ -75,8 +91,50 @@ add_library(radiance
 
 add_library(raycalls raycalls.c raypcalls.c rayfifo.c)
 
-# CPU only: Accelerad's GPU code needs a backend for this platform.
-add_definitions(-DACCELERAD_NO_OPTIX)
+if(ACCELERAD_GPU STREQUAL "NONE")
+  add_definitions(-DACCELERAD_NO_OPTIX)
+endif()
+
+# Metal backend (src/rt/metal): the GPU host code of src/rt/optix9 with
+# ox9_metal.m as the backend. The device code (ox9_rtrace.metal,
+# which includes the .cuh files of optix9) is compiled by Metal when a
+# program starts, from the copies in <build>/lib.
+if(ACCELERAD_GPU STREQUAL "METAL")
+  enable_language(OBJC)
+  add_definitions(-DACCELERAD_OX9 -DACCELERAD_METAL)
+  set(OX9_DIR "${CMAKE_CURRENT_SOURCE_DIR}/optix9")
+  set(MTL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/metal")
+  set(OX9_METAL_DEVICE_FILES
+    "${MTL_DIR}/ox9_rtrace.metal" "${MTL_DIR}/ox9_device_metal.h" "${MTL_DIR}/ox9_metal_prelude.h" "${MTL_DIR}/ox9_real_metal.h"
+    "${OX9_DIR}/ox9_device.h" "${OX9_DIR}/ox9_main.cuh" "${OX9_DIR}/ox9_params.h" "${OX9_DIR}/ox9_types.h"
+    "${OX9_DIR}/ox9_radiance.cuh" "${OX9_DIR}/ox9_bsdf.cuh" "${OX9_DIR}/ox9_geometry.cuh" "${OX9_DIR}/ox9_tables.h"
+  )
+  set(OX9_METAL_LIB_FILES)
+  foreach(f ${OX9_METAL_DEVICE_FILES})
+    get_filename_component(n "${f}" NAME)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/lib/${n}"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${f}" "${CMAKE_BINARY_DIR}/lib/${n}"
+      DEPENDS "${f}"
+      COMMENT "Copying Metal device source ${n}"
+      VERBATIM
+    )
+    list(APPEND OX9_METAL_LIB_FILES "${CMAKE_BINARY_DIR}/lib/${n}")
+  endforeach()
+  add_custom_target(accelerad_device ALL DEPENDS ${OX9_METAL_LIB_FILES})
+
+  set(ACCELERAD_LIBRARY accelerad)
+  add_library(${ACCELERAD_LIBRARY} metal/ox9_metal.m optix9/ox9_scene.c optix9/ox9_ambient.c optix9/ox9_util.c
+    optix9/ox9_calc.c optix9/ox9_bsdf.c optix9/ox9.h optix9/ox9_params.h optix9/ox9_types.h optix9/ox9_scene.h
+    optix9/ox9_calc.h optix9/ox9_bsdf.h)
+  set_source_files_properties(metal/ox9_metal.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_include_directories(${ACCELERAD_LIBRARY} PUBLIC "${OX9_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(${ACCELERAD_LIBRARY} PUBLIC "-framework Metal" "-framework Foundation")
+  add_dependencies(${ACCELERAD_LIBRARY} accelerad_device)
+
+  set(ACCELERAD_rtrace_files optix9/ox9_rtrace.c)
+  set(ACCELERAD_rpict_files optix9/ox9_rpict.c)
+  set(ACCELERAD_rcontrib_files optix9/ox9_rcontrib.c)
+endif()
 
 add_executable(rtrace rtmain.c rtrace.c duphead.c persist.c ${ACCELERAD_rtrace_files})
 target_link_libraries(rtrace ${ACCELERAD_LIBRARY} raycalls radiance rtrad)

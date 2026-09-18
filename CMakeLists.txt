@@ -3,9 +3,13 @@ cmake_policy(SET CMP0048 NEW)
 cmake_policy(SET CMP0054 NEW)
 
 # Maccelerad: Radiance with Accelerad's GPU-accelerated rtrace, rpict and
-# rcontrib on Apple silicon. For now the CPU tools only.
+# rcontrib on Apple silicon, using Metal ray tracing.
 if(NOT CMAKE_HOST_APPLE)
   message(FATAL_ERROR "Maccelerad builds on macOS only")
+endif()
+# Metal ray tracing in compute kernels needs macOS 14 (Metal Shading Language 3.1).
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
 endif()
 
 project(radiance VERSION 5.2.0)
