@@ -53,6 +53,19 @@ The GPU needs Metal 3 ray tracing (`supportsRaytracing`): every Apple
 Silicon Mac. M3 and later trace in hardware, M1 and M2 in GPU code; `-gv 1`
 says which. Tested on an M5 only.
 
+## Packaging
+
+```sh
+cmake --install build-metal --component accelerad --prefix ~/Accelerad-metal
+```
+
+writes `bin/accelerad_rtrace`, `accelerad_rpict`, `accelerad_rcontrib`,
+`accelerad_rfluxmtx`, `accelerad_genBSDF.pl`, and `lib/` with the Metal
+sources and Radiance's `.cal` files, in the layout pyaccelerad expects
+(`ACCELERAD_DIR`). The executables need only macOS; Metal and Foundation are
+system frameworks. `cmake --install build-metal` installs every Radiance
+tool of the build.
+
 ## Layout
 
 | Path | What |

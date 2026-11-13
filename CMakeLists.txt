@@ -54,3 +54,14 @@ install(DIRECTORY "${CMAKE_BINARY_DIR}/lib/"
   DESTINATION "lib"
   PATTERN "CMakeLists.txt" EXCLUDE
 )
+if(ACCELERAD_OX9)
+  # The Accelerad package (cmake --install <build> --component accelerad):
+  # the Metal device sources and Radiance's .cal files. Users put this lib
+  # first on RAYPATH.
+  install(DIRECTORY "${CMAKE_BINARY_DIR}/lib/"
+    DESTINATION "lib"
+    COMPONENT accelerad
+    PATTERN "CMakeLists.txt" EXCLUDE
+  )
+  install(FILES License.txt README.md METAL_PORT.md DESTINATION "." COMPONENT accelerad)
+endif()

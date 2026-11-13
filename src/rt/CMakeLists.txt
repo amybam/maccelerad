@@ -193,6 +193,18 @@ install(TARGETS ${targets_to_install}
   ARCHIVE DESTINATION "bin"
 )
 
+# Accelerad package (cmake --install <build> --component accelerad): the GPU
+# tools under the accelerad_ names that Accelerad installs, next to the
+# stock Radiance tools of the same build.
+if(ACCELERAD_OX9)
+  foreach(tool rtrace rpict rcontrib)
+    install(PROGRAMS "$<TARGET_FILE:${tool}>"
+      DESTINATION "bin"
+      RENAME "accelerad_${tool}${CMAKE_EXECUTABLE_SUFFIX}"
+      COMPONENT accelerad
+    )
+  endforeach()
+endif()
 file(COPY rayinit.cal
   DESTINATION "${CMAKE_BINARY_DIR}/lib"
 )
