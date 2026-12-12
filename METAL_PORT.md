@@ -29,6 +29,11 @@ GPU and CPU agree within 0.1% value by value (float against double), and
 statistically for sampled results; the fork's CPU agrees with stock
 Radiance within 2% (Radiance 6.0 changed some specular models).
 
+A cross-engine comparison of 21 cases, recorded on an M5 and on Windows 11
+with an RTX 5070, passed all 291 pairwise checks: Metal and OptiX agree
+within 8.2e-6 on every deterministic case, and the CPU builds of the two
+machines agree to seven digits.
+
 ## Building
 
 Requirements: macOS 14 or later on Apple Silicon, the Xcode command line
@@ -119,3 +124,58 @@ tool of the build.
 - Metal compiles the kernel at run time from source (`newLibraryWithSource`),
   after the host joins the `#include`d files: no Xcode `metal` compiler is
   needed to build. `ACCELERAD_METAL_DUMP=file` writes the joined source.
+
+## Performance
+
+Measured on an M5 (macOS 26) with a room lit by the sun, a Perez sky and
+five electric sources, the benchmark cases of Accelerad's OptiX 9 port;
+"GPU time" from `-gv 1`, warm shader cache. The RTX 5070 column is that
+port's measurement (driver 610.88). Stock Radiance 6.0a (pyradiance) ran on
+the M5's CPU, wall-clock time, with the same octree and inputs; rpict with
+`-ps 1` (every pixel, as on the GPU); `-n 10` uses all ten cores (rpict
+has no `-n`). Single-core times marked * are extrapolated from a 1% slice
+(rtrace), a 1/16 picture (rpict) or 5% (rcontrib); brute-force cost is
+linear in rays.
+
+| Case | Stock, 1 core | Stock, 10 cores | M5 Metal, first version | M5 Metal | RTX 5070 |
+|---|---|---|---|---|---|
+| rtrace, 100,000 `-I` sensors, `-ab 2 -aa 0 -ad 1024` | 282 s* | 50 s | 176 s | 60 s | 1.6 s |
+| rtrace, 100,000 `-I` sensors, `-ab 3 -aa .1 -ad 1024` (33,000 records) | | 50 s | 34 s | 30 s | 2.5 s |
+| rpict 1920 x 1280, `-ab 0` | 4.1 s | | 0.9 s | 0.5 s | 0.9 s |
+| rpict 1920 x 1280, `-ab 2 -aa 0 -ad 256` | 617 s* | | 128 s | 64 s | 4.3 s |
+| rpict 1920 x 1280, `-ab 3 -aa .1 -ad 1024` (33,000 records) | 25 s | | 16 s | 7.7 s | 2.0 s |
+| rcontrib, 20,000 `-I` sensors, Reinhart MF:1 sky, `-ab 2 -ad 1024`, `-faf` | 36 s* | 5.9 s | 12 s | 5.5 s | 2.4 s |
+
+Against one CPU core, Metal is 3 to 10 times faster; against all ten
+cores of the M5 it is about even for brute-force ambient (rtrace `-ab 2`:
+60 s against 50 s) and 1.7 times faster with the irradiance cache. The RTX
+5070 is 20 to 30 times faster than the M5's ten cores on rtrace.
+
+The irradiance cache cases vary by about 30% from run to run (the record
+count does too). Creating the Metal context takes 0.02 s, against 0.3 s
+for CUDA.
+
+What changed from the first version:
+
+- Inlining. `__noinline__` (needed on OptiX for compile time) is ignored
+  on Metal except for the `.cal` interpreter (`OX9_OUTLINE`): every call
+  that stays a call slows the whole kernel. rtrace `-ab 2` on 10,000
+  sensors: all calls kept 6.8 s, all inlined 3.6 s (but a 119 s first
+  compile), only the interpreter kept 3.2 s with a 34 s first compile.
+  macOS caches the compiled kernel, so the 34 s are paid once per install
+  (and after each change to the device code).
+- Occupancy. Each thread spills its ray stack (`Ox9Tracer`, several KB);
+  with every core full of threads those spills miss the caches. The
+  launch reserves 16 KB of threadgroup memory per 32-thread threadgroup
+  that the kernel never uses, which limits the threads per core: rtrace
+  `-ab 2` on 10,000 sensors went from 10.0 s to 6.1 s, the cache case from
+  33 s to 20 s. `ACCELERAD_METAL_TGMEM` sets the size (0: none); the best
+  value may differ on other Apple GPUs.
+- Slicing. Launches run in slices of 2^20 threads, each waited for;
+  committing them all at once was 30% slower.
+
+The remaining gap to the RTX 5070 is about 10 to 40 times for ambient
+work. As on OptiX (measured there with Nsight), the kernel is bound
+by the per-thread ray stack; a wavefront design with ray queues per
+bounce would be the next step, a rewrite of the device code rather than
+tuning.
